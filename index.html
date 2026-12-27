@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPU 作业状态</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--line:#e7e5e4;--run:#16a34a;--q:#d97706;--free:#e7e5e4;--idle:#93c5fd}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--line:#44403c;--free:#44403c;--idle:#1e40af}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:40px auto;padding:0 20px}
+h1{font-size:22px;margin:0 0 4px}.mut{color:var(--mut);font-size:13px}
+.kpis{display:flex;gap:28px;margin:24px 0;flex-wrap:wrap}.kpi b{display:block;font-size:30px;font-variant-numeric:tabular-nums}
+.bar{display:flex;gap:3px;margin:8px 0 6px}.bar i{flex:1;height:22px;border-radius:3px;background:var(--free)}
+.busy{background:var(--run)!important}.idle{background:var(--idle)!important}.unknown{background:repeating-linear-gradient(45deg,var(--free) 0 4px,transparent 4px 8px)!important;border:1px solid var(--line);box-sizing:border-box}
+.Q{background:none!important;border:2px dashed var(--q);box-sizing:border-box}
+.legend{display:flex;gap:16px;margin-bottom:28px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{display:inline-block;width:14px;height:14px;border-radius:3px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:500;font-size:13px}
+.st{font-weight:600}.st.R{color:var(--run)}.st.Q{color:var(--q)}
+.p{height:6px;background:var(--free);border-radius:3px;overflow:hidden;min-width:90px}.p span{display:block;height:100%;background:var(--run)}
+.cards{display:flex;gap:6px}.card{width:52px;font-size:12px;text-align:center;border-radius:6px;padding:4px 2px;color:#fff}
+.card.idle{color:var(--fg)}.card.unknown{color:var(--mut)}
+.warn{color:#dc2626;font-weight:600}
+</style></head><body><main>
+<h1>GPU 作业状态</h1>
+<div class="mut" id="meta">加载中…</div>
+<div class="kpis">
+<div class="kpi"><span class="mut">已占用</span><b id="used">–</b></div>
+<div class="kpi"><span class="mut">忙（含推断）</span><b id="nb">–</b></div>
+<div class="kpi"><span class="mut">实测空闲</span><b id="ni">–</b></div>
+<div class="kpi"><span class="mut">未确认</span><b id="nu">–</b></div>
+<div class="kpi"><span class="mut">排队中申请</span><b id="queued">–</b></div>
+</div>
+<div class="bar" id="bar"></div>
+<div class="legend mut"><span><i class="busy"></i>忙</span><span><i class="idle"></i>空闲</span><span><i class="unknown"></i>未确认</span><span><i class="Q"></i>排队</span><span><i style="background:var(--free)"></i>未占用额度</span></div>
+<table><thead><tr><th>作业</th><th>状态</th><th>逐卡状态（使用率 / 显存）</th><th>已运行</th><th>剩余</th><th>进度</th></tr></thead><tbody id="tb"></tbody></table>
+<p class="mut">每 5 分钟更新一次。带 * 的忙碌状态为推断，– 表示无近期读数。在每个作业的空闲并行通道运行只读 nvidia-smi；有并行任务在跑的卡直接判为忙；探测长时间等待也会判为忙，可能是通道被锁定；超过 15 分钟没有证据的卡显示"未确认"。网页数据比实际晚 5–10 分钟；运行时长在浏览器里实时计算。上限 336h 时作业会被 PBS 结束。</p>
+</main><script>
+let D=null,C=null;
+const $=id=>document.getElementById(id);
+const fmt=s=>{s=Math.max(0,s|0);const h=s/3600|0,m=(s%3600)/60|0;return h+'h '+String(m).padStart(2,'0')+'m'};
+const LBL={busy:'忙',idle:'空闲',unknown:'未确认'};
+async function load(){
+ const q='?'+Date.now();
+ try{D=await (await fetch('status.json'+q)).json();C=await (await fetch('checked.json'+q)).json()}catch(e){if(!D)$('meta').textContent='读取失败，稍后自动重试'}
+ render()}
+function cardsOf(j){
+ if(j.state!='R')return Array.from({length:j.gpus},()=>({status:'Q'}));
+ const c=(j.cards||[]).slice(0,j.gpus);
+ while(c.length<j.gpus)c.push({status:'unknown'});
+ return c}
+function render(){
+ if(!D)return;const now=Date.now()/1000,J=D.jobs;
+ const used=J.filter(j=>j.state=='R').reduce((a,j)=>a+j.gpus,0),qd=J.filter(j=>j.state!='R').reduce((a,j)=>a+j.gpus,0);
+ const all=J.flatMap(cardsOf);
+ $('used').textContent=used+' / '+D.cap;$('queued').textContent=qd;
+ $('nb').textContent=all.filter(c=>c.status=='busy').length;
+ $('ni').textContent=all.filter(c=>c.status=='idle').length;
+ $('nu').textContent=all.filter(c=>c.status=='unknown').length;
+ const cells=all.map(c=>c.status);while(cells.length<D.cap)cells.push('');
+ $('bar').innerHTML=cells.map(c=>`<i class="${c}"></i>`).join('');
+ $('tb').innerHTML=J.map(j=>{const el=j.start?now-j.start:0,left=j.walltime_s-el,pct=j.start?Math.min(100,el/j.walltime_s*100):0;
+  const cs=j.state=='R'?`<div class="cards">${cardsOf(j).map((c,i)=>`<div class="card ${c.status}" title="卡 ${i}">${LBL[c.status]}${c.status==="busy"&&c.util==null?"*":""}<br>${c.util!=null?c.util+'%':'–'}<br>${c.mem_gb!=null?c.mem_gb+'G':''}</div>`).join('')}</div>`
+   +(j.hb_age!=null&&j.hb_age>60?`<div class="warn">并行 worker 心跳过期，无法实测</div>`:'')
+   +(j.smi_time?`<div class="mut">实测于 ${new Date(j.smi_time*1000).toLocaleTimeString()}</div>`:''):'<span class="mut">–</span>';
+  return `<tr><td>${j.id}<br><span class="mut">${j.name} · ${j.gpus} 卡</span></td><td class="st ${j.state}">${{R:'运行',Q:'排队',H:'挂起'}[j.state]||j.state}</td><td>${cs}</td>
+  <td>${j.start?fmt(el):'–'}</td><td class="${j.start&&left<86400?'warn':''}">${j.start?fmt(left):'–'}</td>
+  <td><div class="p"><span style="width:${pct}%"></span></div></td></tr>`}).join('')||'<tr><td colspan=6 class="mut">当前没有作业</td></tr>';
+ $('meta').textContent='最后采集：'+(C?new Date(C.t*1000).toLocaleString():'–');
+ const stale=!C||now-C.t>900; $('meta').classList.toggle('warn',stale); if(stale)$('meta').textContent+=' · 数据可能已过期'}
+load();setInterval(load,60000);setInterval(render,30000);
+</script></body></html>
