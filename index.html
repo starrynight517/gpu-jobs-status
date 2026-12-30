@@ -32,7 +32,7 @@ th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertic
 <div class="bar" id="bar"></div>
 <div class="legend mut"><span><i class="busy"></i>忙</span><span><i class="idle"></i>空闲</span><span><i class="unknown"></i>未确认</span><span><i class="Q"></i>排队</span><span><i style="background:var(--free)"></i>未占用额度</span></div>
 <table><thead><tr><th>作业</th><th>状态</th><th>逐卡状态（使用率 / 显存）</th><th>已运行</th><th>剩余</th><th>进度</th></tr></thead><tbody id="tb"></tbody></table>
-<p class="mut">每 5 分钟更新一次。带 * 的忙碌状态为推断，– 表示无近期读数。在每个作业的空闲并行通道运行只读 nvidia-smi；有并行任务在跑的卡直接判为忙；探测长时间等待也会判为忙，可能是通道被锁定；超过 15 分钟没有证据的卡显示"未确认"。网页数据比实际晚 5–10 分钟；运行时长在浏览器里实时计算。上限 336h 时作业会被 PBS 结束。</p>
+<p class="mut">每 5 分钟更新一次。带 * 的忙碌状态为推断，– 表示无近期读数。实测来自作业内的只读 nvidia-smi，独立采样或通过空闲并行通道采集。并行进程心跳仅反映该进程的状态，作业状态以 PBS 为准。有并行任务在跑的卡直接判为忙；探测长时间等待也会判为忙，可能是通道被锁定；超过 15 分钟没有证据的卡显示"未确认"。网页数据比实际晚 5–10 分钟；运行时长在浏览器里实时计算。上限 336h 时作业会被 PBS 结束。</p>
 </main><script>
 let D=null,C=null;
 const $=id=>document.getElementById(id);
@@ -59,8 +59,8 @@ function render(){
  $('bar').innerHTML=cells.map(c=>`<i class="${c}"></i>`).join('');
  $('tb').innerHTML=J.map(j=>{const el=j.start?now-j.start:0,left=j.walltime_s-el,pct=j.start?Math.min(100,el/j.walltime_s*100):0;
   const cs=j.state=='R'?`<div class="cards">${cardsOf(j).map((c,i)=>`<div class="card ${c.status}" title="卡 ${i}">${LBL[c.status]}${c.status==="busy"&&c.util==null?"*":""}<br>${c.util!=null?c.util+'%':'–'}<br>${c.mem_gb!=null?c.mem_gb+'G':''}</div>`).join('')}</div>`
-   +(j.hb_age!=null&&j.hb_age>60?`<div class="warn">并行 worker 心跳过期，无法实测</div>`:'')
-   +(j.smi_time?`<div class="mut">实测于 ${new Date(j.smi_time*1000).toLocaleTimeString()}</div>`:''):'<span class="mut">–</span>';
+   +(j.hb_age!=null&&j.hb_age>60?`<div class="warn">并行进程已 ${fmt(j.hb_age)} 未上报</div>`:'')
+   +(j.smi_time?`<div class="mut">实测于 ${new Date(j.smi_time*1000).toLocaleTimeString()}</div>`:'<div class="mut">近 15 分钟无实测</div>'):'<span class="mut">–</span>';
   return `<tr><td>${j.id}<br><span class="mut">${j.name} · ${j.gpus} 卡</span></td><td class="st ${j.state}">${{R:'运行',Q:'排队',H:'挂起'}[j.state]||j.state}</td><td>${cs}</td>
   <td>${j.start?fmt(el):'–'}</td><td class="${j.start&&left<86400?'warn':''}">${j.start?fmt(left):'–'}</td>
   <td><div class="p"><span style="width:${pct}%"></span></div></td></tr>`}).join('')||'<tr><td colspan=6 class="mut">当前没有作业</td></tr>';
